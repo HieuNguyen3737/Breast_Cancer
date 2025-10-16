@@ -1,0 +1,10 @@
+{
+  "img_size": 224,
+  "threshold_star": 0.5249999999999999,
+  "softmax_output": false,
+  "class_names": [
+    "normal",
+    "benign",
+    "malignant"
+  ]
+}
