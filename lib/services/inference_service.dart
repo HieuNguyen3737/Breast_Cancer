@@ -32,10 +32,10 @@ class InferenceService {
   final String maskAsset = 'assets/model/mask_indices.json';
   final String labelsAsset = 'assets/model/labels.json';
 
-  final int inputW = 224;
-  final int inputH = 224;
-  final int inputC = 3;
-  final int embDim = 128;
+  int inputW = 224;
+  int inputH = 224;
+  int inputC = 3;
+  int embDim = 128;
 
   bool _loaded = false;
 
@@ -52,8 +52,18 @@ class InferenceService {
       final inTensor = _mbInterpreter!.getInputTensor(0);
       _mbInputTensorType = inTensor.type;
       _mbInputIsUint8 = (_mbInputTensorType == TensorType.uint8 || _mbInputTensorType == TensorType.int8);
+      // set input shape from model
+      final shape = inTensor.shape; // e.g., [1,H,W,3]
+      if (shape.length >= 4) {
+        inputH = shape[1];
+        inputW = shape[2];
+        inputC = shape[3];
+      }
       debugPrint('MB embedding model input: shape=${inTensor.shape} type=${inTensor.type}');
       final outTensor = _mbInterpreter!.getOutputTensor(0);
+      // set embDim from output shape
+      final outShape = outTensor.shape;
+      if (outShape.length >= 2) embDim = outShape[1];
       debugPrint('MB embedding model output: shape=${outTensor.shape} type=${outTensor.type}');
       final mlpIn = _mlpInterpreter!.getInputTensor(0);
       final mlpOut = _mlpInterpreter!.getOutputTensor(0);
@@ -115,19 +125,12 @@ class InferenceService {
     const mean = [0.485, 0.456, 0.406];
     const std = [0.229, 0.224, 0.225];
 
+    // use getBytes(order: rgb) which returns a Uint8List of length W*H*3
+    final rgbBytes = cropped.getBytes(order: img.ChannelOrder.rgb);
     final Float32List input = Float32List(inputW * inputH * inputC);
-    int idx = 0;
-    for (int j = 0; j < inputH; j++) {
-      for (int i = 0; i < inputW; i++) {
-        final p = cropped.getPixel(i, j);
-        final int pv = p as int;
-        final double r = (((pv >> 16) & 0xFF) / 255.0 - mean[0]) / std[0];
-        final double g = (((pv >> 8) & 0xFF) / 255.0 - mean[1]) / std[1];
-        final double b = (((pv) & 0xFF) / 255.0 - mean[2]) / std[2];
-        input[idx++] = r;
-        input[idx++] = g;
-        input[idx++] = b;
-      }
+    for (int k = 0; k < rgbBytes.length; k++) {
+      final bval = rgbBytes[k];
+      input[k] = ((bval / 255.0) - mean[k % 3]) / std[k % 3];
     }
     return input;
   }
@@ -152,6 +155,33 @@ class InferenceService {
     // getBytes(order: rgb) returns RGB bytes in row-major order
     final rgbBytes = cropped.getBytes(order: img.ChannelOrder.rgb);
     return Uint8List.fromList(rgbBytes);
+  }
+
+  // Helpers to convert flat buffers into nested [1,H,W,3] lists required by some TF Lite interpreters
+  List<List<List<List<double>>>> _nestedFloatFromFlat(Float32List flat, int h, int w) {
+    final out = List.generate(1, (_) => List.generate(h, (_) => List.generate(w, (_) => List.filled(3, 0.0))));
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        for (int c = 0; c < 3; c++) {
+          final idx = (y * w + x) * 3 + c;
+          out[0][y][x][c] = flat[idx];
+        }
+      }
+    }
+    return out;
+  }
+
+  List<List<List<List<int>>>> _nestedUint8FromFlat(Uint8List flat, int h, int w) {
+    final out = List.generate(1, (_) => List.generate(h, (_) => List.generate(w, (_) => List.filled(3, 0))));
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        for (int c = 0; c < 3; c++) {
+          final idx = (y * w + x) * 3 + c;
+          out[0][y][x][c] = flat[idx];
+        }
+      }
+    }
+    return out;
   }
 
   // Compute softmaxed probabilities (safe): always expose probs_soft
@@ -204,20 +234,25 @@ class InferenceService {
   // Diagnostic runner: run inference with multiple preprocessing modes and return map of results
   Future<Map<String, Map<String, dynamic>>> predictWithPreprocessingModes(File file) async {
     if (!_loaded) throw Exception('Models not loaded');
-    final modes = ['imagenet', 'minus_one', 'zero_one', 'uint8'];
+    // Choose modes compatible with model input type
+    final List<String> modes = _mbInputIsUint8 ? ['uint8'] : ['imagenet', 'minus_one', 'zero_one'];
     final Map<String, Map<String, dynamic>> results = {};
     for (final m in modes) {
       try {
         dynamic mbInput;
         if (m == 'uint8') {
-          mbInput = [_preprocessUint8(file)];
+          final flat = _preprocessUint8(file);
+          mbInput = _nestedUint8FromFlat(flat, inputH, inputW);
         } else if (m == 'minus_one') {
-          mbInput = [_preprocessMinusOne(file)];
+          final flat = _preprocessMinusOne(file);
+          mbInput = _nestedFloatFromFlat(flat, inputH, inputW);
         } else if (m == 'zero_one') {
-          mbInput = [_preprocessZeroOne(file)];
+          final flat = _preprocessZeroOne(file);
+          mbInput = _nestedFloatFromFlat(flat, inputH, inputW);
         } else {
           // imagenet (existing float path)
-          mbInput = [_preprocessFloat(file)];
+          final flat = _preprocessFloat(file);
+          mbInput = _nestedFloatFromFlat(flat, inputH, inputW);
         }
 
         // run embedding
@@ -245,7 +280,8 @@ class InferenceService {
           'best_confidence': best,
         };
       } catch (e) {
-        results[m] = {'error': e.toString()};
+        // Provide a clearer message including mode and exception
+        results[m] = {'error': 'Mode=$m exception: ${e.toString()}'};
       }
     }
     return results;
@@ -266,20 +302,24 @@ class InferenceService {
         double bestConf = -1.0;
         Map<String, dynamic>? bestResult;
         diag.forEach((mode, r) {
-          if (r is Map<String, dynamic> && r.containsKey('best_confidence')) {
+          if (r.containsKey('best_confidence')) {
             final c = (r['best_confidence'] as num).toDouble();
-            if (c > bestConf) { bestConf = c; bestMode = mode; bestResult = r; }
+            if (c > bestConf) {
+              bestConf = c;
+              bestMode = mode;
+              bestResult = r;
+            }
           }
         });
         if (bestResult != null) {
-          // return in same structure as original predictFromFile
+          final br = bestResult!;
           return {
-            'label': bestResult!['label'],
-            'probs': bestResult!['probs'],
-            'probs_raw': bestResult!['probs_raw'],
-            'embedding': null, // embeddings not returned from diagnostic runner to save memory
+            'label': br['label'],
+            'probs': br['probs'],
+            'probs_raw': br['probs_raw'],
+            'embedding': null,
             'selected_embedding': null,
-            'pred_index': (bestResult!['probs'] as List).indexWhere((p) => p == bestConf),
+            'pred_index': (br['probs'] as List).indexWhere((p) => p == bestConf),
             'diagnostic_mode': bestMode,
             'best_confidence': bestConf,
           };
@@ -290,17 +330,16 @@ class InferenceService {
       }
     }
 
-    // Prepare MB input depending on model input type (float vs uint8)
-    dynamic mbInput; // will be [TypedData]
+    dynamic mbInput;
     if (_mbInputIsUint8) {
-      final u8 = _preprocessUint8(file);
-      mbInput = [u8];
+      final flat = _preprocessUint8(file);
+      mbInput = _nestedUint8FromFlat(flat, inputH, inputW);
     } else {
-      final Float32List f = _preprocessFloat(file);
-      mbInput = [f];
+      final flat = _preprocessFloat(file);
+      mbInput = _nestedFloatFromFlat(flat, inputH, inputW);
     }
 
-    // Prepare output buffer for embedding [1,128]
+    // run embedding
     final mbOutput = List.filled(1, List.filled(embDim, 0.0));
     _mbInterpreter!.run(mbInput, mbOutput);
     final embedding = (mbOutput[0] as List).map((e) => (e as num).toDouble()).toList();
@@ -308,52 +347,25 @@ class InferenceService {
     // apply mask
     final k = _mask.length;
     final selected = List<double>.filled(k, 0.0);
-    for (int i = 0; i < k; i++) {
-      selected[i] = embedding[_mask[i]];
-    }
+    for (int i = 0; i < k; i++) selected[i] = embedding[_mask[i]];
 
-    // run mlp: input shape [1,k]
-    final mlpInput = [selected];
+    // run mlp
     final mlpOutput = List.filled(1, List.filled(_labels.length, 0.0));
-    _mlpInterpreter!.run(mlpInput, mlpOutput);
+    _mlpInterpreter!.run([selected], mlpOutput);
     final probsRaw = (mlpOutput[0] as List).map((e) => (e as num).toDouble()).toList();
-
-    // Compute softmaxed probabilities (safe): always expose probs_soft
-    List<double> softmax(List<double> xs) {
-      if (xs.isEmpty) return xs;
-      final m = xs.reduce((a, b) => a > b ? a : b);
-      final exps = xs.map((v) => math.exp(v - m)).toList();
-      final s = exps.reduce((a, b) => a + b);
-      return exps.map((e) => e / s).toList();
-    }
-
-    final probs = softmax(probsRaw);
-
-    // argmax on softmaxed probs
-    int argmax = 0;
-    double best = probs[0];
-    for (int i = 1; i < probs.length; i++) {
-      if (probs[i] > best) {
-        best = probs[i];
-        argmax = i;
-      }
-    }
-    final predictedLabel = _labels[argmax];
-
-    // Debug prints: raw vector, raw sum, softmax vector, softmax sum (should be 1)
-    try {
-      final sumRaw = probsRaw.fold(0.0, (a, b) => a + b);
-      debugPrint('MLP raw output: ${probsRaw.map((v) => v.toStringAsFixed(6)).toList()} (sum=$sumRaw)');
-      debugPrint('MLP softmax probs: ${probs.map((v) => (v * 100).toStringAsFixed(2)).toList()}% (sum=${probs.fold(0.0,(a,b)=>a+b)})');
-    } catch (_) {}
-
+    final probs = _softmax(probsRaw);
+    int argmax = 0; double best = probs[0];
+    for (int i = 1; i < probs.length; i++) if (probs[i] > best) { best = probs[i]; argmax = i; }
+    final label = (argmax < _labels.length) ? _labels[argmax] : 'unknown';
     return {
-      'label': predictedLabel,
-      'probs': probs, // softmax probabilities
+      'label': label,
+      'probs': probs,
       'probs_raw': probsRaw,
       'embedding': embedding,
       'selected_embedding': selected,
       'pred_index': argmax,
+      'diagnostic_mode': null,
+      'best_confidence': best,
     };
   }
 }
