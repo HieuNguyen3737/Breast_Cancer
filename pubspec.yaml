@@ -70,6 +70,8 @@ flutter:
   # To add assets to your application, add an assets section, like this,
   assets:
     - assets/model/breast_mobilenet_patient_split.tflite
+    - assets/model/mobilenetv3_embedding.tflite
+    - assets/model/mlp_classifier.tflite
     - assets/deploy_meta.json
     # Nếu có file labels: - assets/model/labels.txt
 
