@@ -1,0 +1,8 @@
+{
+  "use_two_stage_model": true,
+  "embedding_model_path": "assets/model/mobilenetv3_128.tflite",
+  "mlp_model_path": "assets/model/mlp_selected.tflite",
+  "class_names": ["benign", "malignant", "normal"],
+  "threshold_star": 0.5
+}
+

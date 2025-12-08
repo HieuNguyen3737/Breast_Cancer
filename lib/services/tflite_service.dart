@@ -21,6 +21,8 @@ class TFLiteService {
   static List<int>? _embOutShape;    // Output shape for embedding model [1, 128]
   static List<int>? _mlpInShape;     // Input shape for MLP [1, 128]
   static List<int>? _mlpOutShape;    // Output shape for MLP [1, 3]
+  // Optional mask indices (select subset of embedding dims)
+  static List<int>? _maskIndices;
 
   // Nhãn đa lớp (nếu model là softmax). Đảm bảo thứ tự khớp khi train.
   static List<String> _labels = ['benign', 'malignant', 'normal'];
@@ -108,6 +110,27 @@ class TFLiteService {
     final mlpOutTensor = _mlpModel!.getOutputTensor(0);
     _mlpInShape  = mlpInTensor.shape;   // e.g., [1, 128]
     _mlpOutShape = mlpOutTensor.shape;  // e.g., [1, 3]
+
+    // Try load optional mask_indices.json and labels.json from assets if present
+    try {
+      final maskStr = await rootBundle.loadString('assets/model/mask_indices.json');
+      final maskJson = json.decode(maskStr) as List<dynamic>;
+      _maskIndices = maskJson.map((e) => (e as num).toInt()).toList();
+      debugPrint('Loaded mask_indices.json (${_maskIndices!.length} indices)');
+    } catch (e) {
+      debugPrint('No mask_indices.json found or failed to parse: $e');
+      _maskIndices = null;
+    }
+
+    try {
+      final labelsStr = await rootBundle.loadString('assets/model/labels.json');
+      final labelsJson = json.decode(labelsStr) as List<dynamic>;
+      final names = labelsJson.map((e) => e.toString()).toList();
+      if (names.isNotEmpty) _labels = names;
+      debugPrint('Loaded labels.json with ${_labels.length} classes');
+    } catch (e) {
+      debugPrint('No labels.json found or failed to parse: $e');
+    }
 
     debugPrint('--- Two-Stage Model Details ---');
     debugPrint('Embedding Model:');
@@ -207,8 +230,52 @@ class TFLiteService {
       final numClasses = _mlpOutShape![1];
       final List<List<double>> mlpOutput = List.generate(1, (_) => List.filled(numClasses, 0.0));
       
-      _mlpModel!.run(embeddings, mlpOutput);
-      
+      // Prepare input for MLP: apply mask if present and expected by MLP input
+      List<double> mlpInputVec;
+      final embeddingVec = embeddings[0];
+      final expectedMlpIn = _mlpInShape![1];
+      if (_maskIndices != null && _maskIndices!.length == expectedMlpIn) {
+        mlpInputVec = List<double>.filled(_maskIndices!.length, 0.0);
+        for (int i = 0; i < _maskIndices!.length; i++) {
+          final idx = _maskIndices![i];
+          mlpInputVec[i] = (idx < embeddingVec.length) ? embeddingVec[idx] : 0.0;
+        }
+      } else if (embeddingVec.length == expectedMlpIn) {
+        // No mask needed, embedding size equals MLP input
+        mlpInputVec = List<double>.from(embeddingVec);
+      } else {
+        // Size mismatch -> attempt to adapt: if mask exists but length mismatch, try to use mask if shorter than embedding and pad/truncate
+        if (_maskIndices != null) {
+          mlpInputVec = List<double>.filled(_maskIndices!.length, 0.0);
+          for (int i = 0; i < _maskIndices!.length && i < mlpInputVec.length; i++) {
+            final idx = _maskIndices![i];
+            mlpInputVec[i] = (idx < embeddingVec.length) ? embeddingVec[idx] : 0.0;
+          }
+          // if still doesn't match expectedMlpIn, pad or truncate
+          if (mlpInputVec.length != expectedMlpIn) {
+            if (mlpInputVec.length > expectedMlpIn) {
+              mlpInputVec = mlpInputVec.sublist(0, expectedMlpIn);
+            } else {
+              final padded = List<double>.filled(expectedMlpIn, 0.0);
+              for (int i = 0; i < mlpInputVec.length && i < expectedMlpIn; i++) padded[i] = mlpInputVec[i];
+              mlpInputVec = padded;
+            }
+          }
+        } else {
+          // No mask and sizes differ: try to pad/truncate embedding to expected size
+          if (embeddingVec.length > expectedMlpIn) {
+            mlpInputVec = embeddingVec.sublist(0, expectedMlpIn);
+          } else {
+            final padded = List<double>.filled(expectedMlpIn, 0.0);
+            for (int i = 0; i < embeddingVec.length && i < expectedMlpIn; i++) padded[i] = embeddingVec[i];
+            mlpInputVec = padded;
+          }
+        }
+      }
+
+      final mlpInput = [mlpInputVec];
+      _mlpModel!.run(mlpInput, mlpOutput);
+
       final probs = mlpOutput.first.cast<double>();
       
       // Find best class
