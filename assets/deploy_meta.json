@@ -3,8 +3,16 @@
   "threshold_star": 0.5249999999999999,
   "softmax_output": false,
   "class_names": [
-    "normal",
     "benign",
-    "malignant"
-  ]
+    "malignant",
+    "normal"
+  ],
+  "_class_order_note": "Class order updated from ['normal', 'benign', 'malignant'] to ['benign', 'malignant', 'normal'] for consistency. Ensure your models match this order.",
+  "use_two_stage_model": false,
+  "model_path": "assets/model/breast_mobilenet_patient_split.tflite",
+  "embedding_model_path": "assets/model/mobilenetv3_embedding.tflite",
+  "mlp_model_path": "assets/model/mlp_classifier.tflite",
+  "embedding_dim": 128,
+  "num_classes": 3,
+  "description": "Configuration for breast cancer detection models. Set use_two_stage_model to true to use MobileNetV3 + MLP architecture, or false for legacy single model."
 }

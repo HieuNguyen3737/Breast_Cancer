@@ -7,56 +7,116 @@ import 'package:tflite_flutter/tflite_flutter.dart';
 import 'package:image/image.dart' as im;
 
 class TFLiteService {
+  // Legacy single model support (for backward compatibility)
   static Interpreter? _interpreter;
   static late List<int> _inShape;   // [1,H,W,3]
   static late List<int> _outShape;  // [1,1] (binary) hoặc [1,3] (multiclass)
-  // Use TensorType from tflite_flutter to match the interpreter API
   static late TensorType _inType;   // thường float32
   static late TensorType _outType;
+
+  // New two-model architecture
+  static Interpreter? _embeddingModel;  // MobileNetV3 for 128D embeddings
+  static Interpreter? _mlpModel;         // MLP for 3-class classification
+  static List<int>? _embInShape;     // Input shape for embedding model
+  static List<int>? _embOutShape;    // Output shape for embedding model [1, 128]
+  static List<int>? _mlpInShape;     // Input shape for MLP [1, 128]
+  static List<int>? _mlpOutShape;    // Output shape for MLP [1, 3]
 
   // Nhãn đa lớp (nếu model là softmax). Đảm bảo thứ tự khớp khi train.
   static List<String> _labels = ['benign', 'malignant', 'normal'];
   static double _thresholdStar = 0.5;
+  
+  // Config flag to determine which architecture to use
+  static bool _useTwoStageModel = false;
 
   static Future<void> loadModel() async {
     try {
-      _interpreter = await Interpreter.fromAsset(
-        // ĐƯỜNG DẪN phải khớp với pubspec.yaml
-        'assets/model/breast_mobilenet_patient_split.tflite',
-        options: InterpreterOptions()..threads = 2,
-      );
-      final inputTensor  = _interpreter!.getInputTensor(0);
-      final outputTensor = _interpreter!.getOutputTensor(0);
-      _inShape  = inputTensor.shape;   // ví dụ [1,224,224,3]
-      _outShape = outputTensor.shape;  // [1,1] hoặc [1,3]
-      // Assign TensorType directly (no invalid cast)
-      _inType   = inputTensor.type;
-      _outType  = outputTensor.type;
-
-      // Try to load deploy_meta.json from assets to get threshold and labels
+      // Load configuration first to determine which architecture to use
+      Map<String, dynamic> config = {};
       try {
         final s = await rootBundle.loadString('assets/deploy_meta.json');
-        final j = json.decode(s) as Map<String, dynamic>;
-        if (j.containsKey('threshold_star')) {
-          _thresholdStar = (j['threshold_star'] as num).toDouble();
+        config = json.decode(s) as Map<String, dynamic>;
+        
+        // Check if two-stage model is configured
+        _useTwoStageModel = config['use_two_stage_model'] == true;
+        
+        if (config.containsKey('threshold_star')) {
+          _thresholdStar = (config['threshold_star'] as num).toDouble();
         }
-        if (j.containsKey('class_names')) {
-          final names = (j['class_names'] as List).map((e) => e.toString()).toList();
+        if (config.containsKey('class_names')) {
+          final names = (config['class_names'] as List).map((e) => e.toString()).toList();
           if (names.isNotEmpty) _labels = names;
         }
       } catch (e) {
         debugPrint('Could not load deploy_meta.json: $e');
       }
 
-      debugPrint('--- Model Details ---');
-      debugPrint('Input  : shape=$_inShape type=$_inType');
-      debugPrint('Output : shape=$_outShape type=$_outType');
-      debugPrint('---------------------');
+      if (_useTwoStageModel) {
+        // Load two-stage model architecture
+        await _loadTwoStageModels(config);
+      } else {
+        // Load legacy single model
+        await _loadLegacySingleModel(config);
+      }
+      
       debugPrint('Model loaded successfully.');
     } catch (e) {
       debugPrint('Failed to load model: $e');
       rethrow;
     }
+  }
+
+  static Future<void> _loadLegacySingleModel(Map<String, dynamic> config) async {
+    final modelPath = config['model_path'] as String? ?? 'assets/model/breast_mobilenet_patient_split.tflite';
+    
+    _interpreter = await Interpreter.fromAsset(
+      modelPath,
+      options: InterpreterOptions()..threads = 2,
+    );
+    final inputTensor  = _interpreter!.getInputTensor(0);
+    final outputTensor = _interpreter!.getOutputTensor(0);
+    _inShape  = inputTensor.shape;   // ví dụ [1,224,224,3]
+    _outShape = outputTensor.shape;  // [1,1] hoặc [1,3]
+    _inType   = inputTensor.type;
+    _outType  = outputTensor.type;
+
+    debugPrint('--- Legacy Model Details ---');
+    debugPrint('Input  : shape=$_inShape type=$_inType');
+    debugPrint('Output : shape=$_outShape type=$_outType');
+    debugPrint('----------------------------');
+  }
+
+  static Future<void> _loadTwoStageModels(Map<String, dynamic> config) async {
+    // Load MobileNetV3 embedding model
+    final embeddingPath = config['embedding_model_path'] as String? ?? 'assets/model/mobilenetv3_embedding.tflite';
+    _embeddingModel = await Interpreter.fromAsset(
+      embeddingPath,
+      options: InterpreterOptions()..threads = 2,
+    );
+    final embInTensor  = _embeddingModel!.getInputTensor(0);
+    final embOutTensor = _embeddingModel!.getOutputTensor(0);
+    _embInShape  = embInTensor.shape;   // e.g., [1, 224, 224, 3]
+    _embOutShape = embOutTensor.shape;  // e.g., [1, 128]
+    
+    // Load MLP classification model
+    final mlpPath = config['mlp_model_path'] as String? ?? 'assets/model/mlp_classifier.tflite';
+    _mlpModel = await Interpreter.fromAsset(
+      mlpPath,
+      options: InterpreterOptions()..threads = 2,
+    );
+    final mlpInTensor  = _mlpModel!.getInputTensor(0);
+    final mlpOutTensor = _mlpModel!.getOutputTensor(0);
+    _mlpInShape  = mlpInTensor.shape;   // e.g., [1, 128]
+    _mlpOutShape = mlpOutTensor.shape;  // e.g., [1, 3]
+
+    debugPrint('--- Two-Stage Model Details ---');
+    debugPrint('Embedding Model:');
+    debugPrint('  Input  : shape=$_embInShape');
+    debugPrint('  Output : shape=$_embOutShape (embeddings)');
+    debugPrint('MLP Model:');
+    debugPrint('  Input  : shape=$_mlpInShape');
+    debugPrint('  Output : shape=$_mlpOutShape (3 classes)');
+    debugPrint('--------------------------------');
   }
 
   /// Dự đoán từ file ảnh (PNG/JPG).
@@ -65,6 +125,128 @@ class TFLiteService {
   static Future<Map<String, dynamic>> predictFromImage(
       File file, {
         double? thresholdForBinary, // ví dụ: 0.31
+      }) async {
+    if (_useTwoStageModel) {
+      return _predictTwoStage(file);
+    } else {
+      return _predictLegacy(file, thresholdForBinary: thresholdForBinary);
+    }
+  }
+
+  /// Generate human-friendly labels and recommendations from class label
+  static Map<String, String> _generateHumanReadableResult(String label) {
+    String humanLabel;
+    String recommendation;
+    
+    if (label.toLowerCase().contains('malign')) {
+      humanLabel = 'Có dấu hiệu nghi ngờ ác tính (Malignant)';
+      recommendation = 'Kết quả cho thấy khả năng ác tính. Khuyến nghị: khám chuyên khoa và xét nghiệm bổ sung.';
+    } else if (label.toLowerCase().contains('benign')) {
+      humanLabel = 'Khối có khả năng là lành tính (Benign)';
+      recommendation = 'Kết quả cho thấy khả năng lành tính. Nếu không có triệu chứng, theo dõi định kỳ; nếu băn khoăn, hỏi ý kiến bác sĩ.';
+    } else if (label.toLowerCase().contains('normal')) {
+      humanLabel = 'Bình thường (Không phát hiện bất thường rõ rệt)';
+      recommendation = 'Không thấy bất thường rõ rệt trên ảnh. Nếu có triệu chứng lâm sàng, hãy khám bác sĩ.';
+    } else {
+      humanLabel = label;
+      recommendation = 'Kết quả cần được chuyên gia xem xét.';
+    }
+    
+    return {
+      'human_label': humanLabel,
+      'recommendation': recommendation,
+    };
+  }
+
+  /// Two-stage prediction: Extract embeddings → Classify
+  static Future<Map<String, dynamic>> _predictTwoStage(File file) async {
+    if (_embeddingModel == null || _mlpModel == null) {
+      await loadModel();
+    }
+    
+    // Ensure models are loaded and shapes are initialized
+    if (_embeddingModel == null || _mlpModel == null || 
+        _embInShape == null || _embOutShape == null || 
+        _mlpInShape == null || _mlpOutShape == null) {
+      return {'error': 'Two-stage models not properly loaded'};
+    }
+
+    try {
+      // Stage 1: Extract 128D embeddings using MobileNetV3
+      final h = _embInShape![1], w = _embInShape![2];
+      final img = await _decodeToRgb(file);
+      final resized = im.copyResize(
+        img, width: w, height: h, interpolation: im.Interpolation.linear,
+      );
+
+      // Normalize image for embedding model
+      final inputTensor = _toMinusOneToOneNHWC(resized);
+
+      // Build nested input structure [1, h, w, 3] - required by TFLite API
+      // Note: TFLite interpreter.run() requires nested List structure, not flat arrays
+      final List<List<List<List<double>>>> embInput = List.generate(
+        1, (_) => List.generate(h, (_) => List.generate(w, (_) => List.filled(3, 0.0)))
+      );
+      for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+          for (int c = 0; c < 3; c++) {
+            final idx = (y * w + x) * 3 + c;
+            embInput[0][y][x][c] = inputTensor[idx];
+          }
+        }
+      }
+
+      // Get embeddings [1, 128]
+      final embeddingSize = _embOutShape![1];
+      final List<List<double>> embeddings = List.generate(1, (_) => List.filled(embeddingSize, 0.0));
+      
+      _embeddingModel!.run(embInput, embeddings);
+      debugPrint('Extracted embeddings: ${embeddings[0].take(5)}... (${embeddings[0].length} dims)');
+
+      // Stage 2: Classify embeddings using MLP
+      final numClasses = _mlpOutShape![1];
+      final List<List<double>> mlpOutput = List.generate(1, (_) => List.filled(numClasses, 0.0));
+      
+      _mlpModel!.run(embeddings, mlpOutput);
+      
+      final probs = mlpOutput.first.cast<double>();
+      
+      // Find best class
+      int argmax = 0; 
+      double best = probs[0];
+      for (int i = 1; i < probs.length; i++) {
+        if (probs[i] > best) { 
+          best = probs[i]; 
+          argmax = i; 
+        }
+      }
+      
+      final label = (argmax < _labels.length) ? _labels[argmax] : 'unknown';
+      
+      // Generate human-friendly results
+      final humanResults = _generateHumanReadableResult(label);
+      final disclaimer = 'Mô tả trên chỉ là kết quả model hỗ trợ chẩn đoán, không thay thế ý kiến bác sĩ.';
+      
+      return {
+        'probs': probs,
+        'label': label,
+        'human_label': humanResults['human_label']!,
+        'best_confidence': best,
+        'recommendation': humanResults['recommendation']!,
+        'disclaimer': disclaimer,
+        'model_type': 'two_stage',
+        'embeddings': embeddings[0], // Include embeddings for reference
+      };
+    } catch (e) {
+      debugPrint('Error in two-stage prediction: $e');
+      return {'error': 'Two-stage inference failed: $e'};
+    }
+  }
+
+  /// Legacy single-model prediction
+  static Future<Map<String, dynamic>> _predictLegacy(
+      File file, {
+        double? thresholdForBinary,
       }) async {
     if (_interpreter == null) await loadModel();
 
@@ -79,6 +261,7 @@ class TFLiteService {
     final inputTensor = _toMinusOneToOneNHWC(resized); // Float32List size = H*W*3
 
     // 3) Build nested input structure [1, h, w, 3] from flat Float32List
+    // Note: TFLite interpreter.run() requires nested List structure per API design
     final List<List<List<List<double>>>> inp = List.generate(1, (_) => List.generate(h, (_) => List.generate(w, (_) => List.filled(3, 0.0))));
     for (int y = 0; y < h; y++) {
       for (int x = 0; x < w; x++) {
@@ -123,6 +306,7 @@ class TFLiteService {
         'human_label': humanLabel,
         'recommendation': recommendation,
         'disclaimer': disclaimer,
+        'model_type': 'legacy_binary',
       };
     } else {
       // Đa lớp
@@ -131,30 +315,17 @@ class TFLiteService {
         if (probs[i] > best) { best = probs[i]; argmax = i; }
       }
       final label = (argmax < _labels.length) ? _labels[argmax] : 'unknown';
-      // human friendly mapping based on known class names
-      String humanLabel;
-      String recommendation;
-      if (label.toLowerCase().contains('malign')) {
-        humanLabel = 'Có dấu hiệu nghi ngờ ác tính (Malignant)';
-        recommendation = 'Kết quả cho thấy khả năng ác tính. Khuyến nghị: khám chuyên khoa và xét nghiệm bổ sung.';
-      } else if (label.toLowerCase().contains('benign')) {
-        humanLabel = 'Khối có khả năng là lành tính (Benign)';
-        recommendation = 'Kết quả cho thấy khả năng lành tính. Nếu không có triệu chứng, theo dõi định kỳ; nếu băn khoăn, hỏi ý kiến bác sĩ.';
-      } else if (label.toLowerCase().contains('normal')) {
-        humanLabel = 'Bình thường (Không phát hiện bất thường rõ rệt)';
-        recommendation = 'Không thấy bất thường rõ rệt trên ảnh. Nếu có triệu chứng lâm sàng, hãy khám bác sĩ.';
-      } else {
-        humanLabel = label;
-        recommendation = 'Kết quả cần được chuyên gia xem xét.';
-      }
+      // Generate human-friendly results using shared helper
+      final humanResults = _generateHumanReadableResult(label);
       final disclaimer = 'Mô tả trên chỉ là kết quả model hỗ trợ chẩn đoán, không thay thế ý kiến bác sĩ.';
       return {
         'probs': probs,
         'label': label,
-        'human_label': humanLabel,
+        'human_label': humanResults['human_label']!,
         'best_confidence': best,
-        'recommendation': recommendation,
+        'recommendation': humanResults['recommendation']!,
         'disclaimer': disclaimer,
+        'model_type': 'legacy_multiclass',
       };
     }
   }
@@ -162,7 +333,11 @@ class TFLiteService {
   static void dispose() {
     _interpreter?.close();
     _interpreter = null;
-    debugPrint('Interpreter disposed.');
+    _embeddingModel?.close();
+    _embeddingModel = null;
+    _mlpModel?.close();
+    _mlpModel = null;
+    debugPrint('Interpreter(s) disposed.');
   }
 
   // ===== helpers (đều là static để gọi được trong static method) =====
