@@ -17,10 +17,10 @@ class TFLiteService {
   // New two-model architecture
   static Interpreter? _embeddingModel;  // MobileNetV3 for 128D embeddings
   static Interpreter? _mlpModel;         // MLP for 3-class classification
-  static late List<int> _embInShape;     // Input shape for embedding model
-  static late List<int> _embOutShape;    // Output shape for embedding model [1, 128]
-  static late List<int> _mlpInShape;     // Input shape for MLP [1, 128]
-  static late List<int> _mlpOutShape;    // Output shape for MLP [1, 3]
+  static List<int>? _embInShape;     // Input shape for embedding model
+  static List<int>? _embOutShape;    // Output shape for embedding model [1, 128]
+  static List<int>? _mlpInShape;     // Input shape for MLP [1, 128]
+  static List<int>? _mlpOutShape;    // Output shape for MLP [1, 3]
 
   // Nhãn đa lớp (nếu model là softmax). Đảm bảo thứ tự khớp khi train.
   static List<String> _labels = ['benign', 'malignant', 'normal'];
@@ -160,11 +160,20 @@ class TFLiteService {
 
   /// Two-stage prediction: Extract embeddings → Classify
   static Future<Map<String, dynamic>> _predictTwoStage(File file) async {
-    if (_embeddingModel == null || _mlpModel == null) await loadModel();
+    if (_embeddingModel == null || _mlpModel == null) {
+      await loadModel();
+    }
+    
+    // Ensure models are loaded and shapes are initialized
+    if (_embeddingModel == null || _mlpModel == null || 
+        _embInShape == null || _embOutShape == null || 
+        _mlpInShape == null || _mlpOutShape == null) {
+      return {'error': 'Two-stage models not properly loaded'};
+    }
 
     try {
       // Stage 1: Extract 128D embeddings using MobileNetV3
-      final h = _embInShape[1], w = _embInShape[2];
+      final h = _embInShape![1], w = _embInShape![2];
       final img = await _decodeToRgb(file);
       final resized = im.copyResize(
         img, width: w, height: h, interpolation: im.Interpolation.linear,
@@ -173,7 +182,8 @@ class TFLiteService {
       // Normalize image for embedding model
       final inputTensor = _toMinusOneToOneNHWC(resized);
 
-      // Build nested input structure [1, h, w, 3]
+      // Build nested input structure [1, h, w, 3] - required by TFLite API
+      // Note: TFLite interpreter.run() requires nested List structure, not flat arrays
       final List<List<List<List<double>>>> embInput = List.generate(
         1, (_) => List.generate(h, (_) => List.generate(w, (_) => List.filled(3, 0.0)))
       );
@@ -187,14 +197,14 @@ class TFLiteService {
       }
 
       // Get embeddings [1, 128]
-      final embeddingSize = _embOutShape[1];
+      final embeddingSize = _embOutShape![1];
       final List<List<double>> embeddings = List.generate(1, (_) => List.filled(embeddingSize, 0.0));
       
       _embeddingModel!.run(embInput, embeddings);
       debugPrint('Extracted embeddings: ${embeddings[0].take(5)}... (${embeddings[0].length} dims)');
 
       // Stage 2: Classify embeddings using MLP
-      final numClasses = _mlpOutShape[1];
+      final numClasses = _mlpOutShape![1];
       final List<List<double>> mlpOutput = List.generate(1, (_) => List.filled(numClasses, 0.0));
       
       _mlpModel!.run(embeddings, mlpOutput);
@@ -251,6 +261,7 @@ class TFLiteService {
     final inputTensor = _toMinusOneToOneNHWC(resized); // Float32List size = H*W*3
 
     // 3) Build nested input structure [1, h, w, 3] from flat Float32List
+    // Note: TFLite interpreter.run() requires nested List structure per API design
     final List<List<List<List<double>>>> inp = List.generate(1, (_) => List.generate(h, (_) => List.generate(w, (_) => List.filled(3, 0.0))));
     for (int y = 0; y < h; y++) {
       for (int x = 0; x < w; x++) {
