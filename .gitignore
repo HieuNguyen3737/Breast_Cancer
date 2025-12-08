@@ -43,3 +43,10 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# TFLite model files (large binary files)
+# Keep .example files but ignore actual model files
+assets/models/*.tflite
+assets/models/mask_indices.json
+assets/models/labels.json
+!assets/models/*.example
