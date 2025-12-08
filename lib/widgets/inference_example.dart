@@ -59,7 +59,7 @@ class _InferenceExampleState extends State<InferenceExample> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Failed to load models: $e';
+          _errorMessage = 'Failed to load models. Please ensure TFLite files are in assets/models/ directory: $e';
         });
       }
     }
@@ -145,7 +145,7 @@ class _InferenceExampleState extends State<InferenceExample> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Prediction failed: $e';
+          _errorMessage = 'Prediction failed. Please check image format and model files: $e';
         });
       }
     }

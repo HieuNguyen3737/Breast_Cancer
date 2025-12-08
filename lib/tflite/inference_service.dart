@@ -352,16 +352,14 @@ class InferenceService {
   /// 
   /// Returns Float32List of embedding (length 128)
   Float32List _runEmbeddingModel(Float32List input) {
-    // Reshape input to [1, 224, 224, 3]
-    final inputReshaped = input.buffer.asFloat32List();
-    
     // Prepare output buffer for embedding [1, 128]
     final outputBuffer = Float32List(128);
     
     // Run inference
+    // TFLite interprets the 1D Float32List according to the model's input shape [1, 224, 224, 3]
     // Note: For quantized models, you would need to convert input to Uint8List
     // and handle quantization parameters (scale, zero_point)
-    _embeddingInterpreter!.run(inputReshaped, outputBuffer);
+    _embeddingInterpreter!.run(input, outputBuffer);
     
     return outputBuffer;
   }

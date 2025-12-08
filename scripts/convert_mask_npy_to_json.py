@@ -60,14 +60,14 @@ def convert_mask_to_indices(input_path, output_path):
             print(f"Warning: Unexpected dtype {mask.dtype}. Attempting to convert to int...")
             indices = mask.astype(int).tolist()
         
+        # Validate indices early
+        if not indices:
+            raise ValueError("No indices found in mask!")
+        
         # Flatten if multidimensional
         if isinstance(indices[0], list):
             indices = [item for sublist in indices for item in sublist]
             print(f"Flattened multidimensional array to {len(indices)} indices.")
-        
-        # Validate indices
-        if not indices:
-            raise ValueError("No indices found in mask!")
         
         # Check that all indices are within valid range [0, 127]
         max_embedding_dim = 128
