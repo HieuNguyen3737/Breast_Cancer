@@ -4,6 +4,7 @@ import 'screens/patient_dashboard.dart';
 import 'screens/specialist_dashboard.dart';
 import 'screens/patient_form.dart';
 import 'screens/prediction_detail.dart';
+import 'widgets/inference_example.dart';
 
 void main() {
   runApp(const MyApp());
@@ -27,6 +28,7 @@ class MyApp extends StatelessWidget {
         '/specialist': (c) => const SpecialistDashboard(),
         '/patient/form': (c) => const PatientFormScreen(),
         '/detail': (c) => const PredictionDetailScreen(),
+        '/inference-demo': (c) => const InferenceExample(),
       },
     );
   }
