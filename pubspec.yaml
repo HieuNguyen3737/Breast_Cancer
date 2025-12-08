@@ -72,6 +72,11 @@ flutter:
     - assets/model/breast_mobilenet_patient_split.tflite
     - assets/deploy_meta.json
     # Nếu có file labels: - assets/model/labels.txt
+    # Two-model workflow assets
+    - assets/models/mobilenetv3_128.tflite
+    - assets/models/mlp_selected.tflite
+    - assets/models/mask_indices.json
+    - assets/models/labels.json
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
