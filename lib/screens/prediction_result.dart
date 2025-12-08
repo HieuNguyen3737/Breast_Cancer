@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/mock_storage.dart';
 import '../services/inference_service.dart';
@@ -103,60 +102,6 @@ class _PredictionResultScreenState extends State<PredictionResultScreen> {
     setState(() => _saving = false);
     if (!mounted) return;
     Navigator.pop(context);
-  }
-
-  Future<void> _runDiagnostics() async {
-    setState(() {
-      _isRunningDiagnostics = true;
-      _diagnostics = null;
-    });
-
-    try {
-      final svc = InferenceService();
-      await svc.loadModels();
-      final diagnostics = await svc.predictWithPreprocessingModes(widget.imageFile);
-      svc.close();
-      
-      setState(() {
-        _diagnostics = diagnostics;
-        _isRunningDiagnostics = false;
-      });
-    } catch (e) {
-      setState(() {
-        _diagnostics = {'error': {'error': e.toString()}};
-        _isRunningDiagnostics = false;
-      });
-    }
-  }
-
-  Future<void> _copyDiagnostics() async {
-    if (_diagnostics == null) return;
-    
-    final buffer = StringBuffer();
-    buffer.writeln('Diagnostics results:');
-    for (final entry in _diagnostics!.entries) {
-      final mode = entry.key;
-      final result = entry.value;
-      
-      if (result.containsKey('error')) {
-        buffer.writeln('$mode: ERROR ${result['error']}');
-      } else {
-        final label = result['label'];
-        final conf = result['best_confidence'];
-        final probs = result['probs'];
-        final probsRaw = result['probs_raw'];
-        buffer.writeln('$mode: $label (conf: ${(conf * 100).toStringAsFixed(1)}%)');
-        buffer.writeln('  probs: $probs');
-        buffer.writeln('  probs_raw: $probsRaw');
-      }
-    }
-    
-    await Clipboard.setData(ClipboardData(text: buffer.toString()));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Diagnostics copied to clipboard')),
-      );
-    }
   }
 
   @override

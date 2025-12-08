@@ -1,18 +1,15 @@
-// lib/screens/inference_example.dart
-// Demo page to pick image and show result using InferenceService with diagnostics
+// lib/widgets/inference_example.dart
+// simple widget to pick image and show result using InferenceService
 
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/services.dart' as flutter_services;
 import '../services/inference_service.dart';
 
 class InferenceExamplePage extends StatefulWidget {
-  const InferenceExamplePage({super.key});
-
   @override
-  State<InferenceExamplePage> createState() => _InferenceExamplePageState();
+  _InferenceExamplePageState createState() => _InferenceExamplePageState();
 }
 
 class _InferenceExamplePageState extends State<InferenceExamplePage> {
@@ -34,11 +31,7 @@ class _InferenceExamplePageState extends State<InferenceExamplePage> {
       await svc.loadModels();
       setState(() => loaded = true);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Model load error: $e')),
-        );
-      }
+      setState(() => resultText = 'Model load error: $e');
     }
   }
 
@@ -51,69 +44,12 @@ class _InferenceExamplePageState extends State<InferenceExamplePage> {
       final sw = DateTime.now();
       final res = await svc.predictFromFile(file);
       final dt = DateTime.now().difference(sw).inMilliseconds;
-      res['inference_time_ms'] = dt;
-      
-      setState(() {
-        _result = res;
-        _isProcessing = false;
-      });
-    } catch (e) {
-      setState(() {
-        _result = {'error': e.toString()};
-        _isProcessing = false;
-      });
-    }
-  }
-
-  Future<void> _runDiagnostics() async {
-    if (_imageFile == null) return;
-    
-    setState(() {
-      _isProcessing = true;
-      _diagnostics = null;
-    });
-
-    try {
-      final diagnostics = await svc.predictWithPreprocessingModes(_imageFile!);
       setState(() {
         _lastResult = res;
         resultText = 'Time: ${dt} ms';
       });
     } catch (e) {
-      setState(() {
-        _diagnostics = {'error': {'error': e.toString()}};
-        _isProcessing = false;
-      });
-    }
-  }
-
-  Future<void> _copyDiagnostics() async {
-    if (_diagnostics == null) return;
-    
-    final buffer = StringBuffer();
-    buffer.writeln('Diagnostics results:');
-    for (final entry in _diagnostics!.entries) {
-      final mode = entry.key;
-      final result = entry.value;
-      
-      if (result.containsKey('error')) {
-        buffer.writeln('$mode: ERROR ${result['error']}');
-      } else {
-        final label = result['label'];
-        final conf = result['best_confidence'];
-        final probs = result['probs'];
-        final probsRaw = result['probs_raw'];
-        buffer.writeln('$mode: $label (conf: ${(conf * 100).toStringAsFixed(1)}%)');
-        buffer.writeln('  probs: $probs');
-        buffer.writeln('  probs_raw: $probsRaw');
-      }
-    }
-    
-    await Clipboard.setData(ClipboardData(text: buffer.toString()));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Diagnostics copied to clipboard')),
-      );
+      setState(() => resultText = 'Inference error: $e');
     }
   }
 
