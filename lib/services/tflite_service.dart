@@ -133,6 +133,31 @@ class TFLiteService {
     }
   }
 
+  /// Generate human-friendly labels and recommendations from class label
+  static Map<String, String> _generateHumanReadableResult(String label) {
+    String humanLabel;
+    String recommendation;
+    
+    if (label.toLowerCase().contains('malign')) {
+      humanLabel = 'Có dấu hiệu nghi ngờ ác tính (Malignant)';
+      recommendation = 'Kết quả cho thấy khả năng ác tính. Khuyến nghị: khám chuyên khoa và xét nghiệm bổ sung.';
+    } else if (label.toLowerCase().contains('benign')) {
+      humanLabel = 'Khối có khả năng là lành tính (Benign)';
+      recommendation = 'Kết quả cho thấy khả năng lành tính. Nếu không có triệu chứng, theo dõi định kỳ; nếu băn khoăn, hỏi ý kiến bác sĩ.';
+    } else if (label.toLowerCase().contains('normal')) {
+      humanLabel = 'Bình thường (Không phát hiện bất thường rõ rệt)';
+      recommendation = 'Không thấy bất thường rõ rệt trên ảnh. Nếu có triệu chứng lâm sàng, hãy khám bác sĩ.';
+    } else {
+      humanLabel = label;
+      recommendation = 'Kết quả cần được chuyên gia xem xét.';
+    }
+    
+    return {
+      'human_label': humanLabel,
+      'recommendation': recommendation,
+    };
+  }
+
   /// Two-stage prediction: Extract embeddings → Classify
   static Future<Map<String, dynamic>> _predictTwoStage(File file) async {
     if (_embeddingModel == null || _mlpModel == null) await loadModel();
@@ -189,30 +214,15 @@ class TFLiteService {
       final label = (argmax < _labels.length) ? _labels[argmax] : 'unknown';
       
       // Generate human-friendly results
-      String humanLabel;
-      String recommendation;
-      if (label.toLowerCase().contains('malign')) {
-        humanLabel = 'Có dấu hiệu nghi ngờ ác tính (Malignant)';
-        recommendation = 'Kết quả cho thấy khả năng ác tính. Khuyến nghị: khám chuyên khoa và xét nghiệm bổ sung.';
-      } else if (label.toLowerCase().contains('benign')) {
-        humanLabel = 'Khối có khả năng là lành tính (Benign)';
-        recommendation = 'Kết quả cho thấy khả năng lành tính. Nếu không có triệu chứng, theo dõi định kỳ; nếu băn khoăn, hỏi ý kiến bác sĩ.';
-      } else if (label.toLowerCase().contains('normal')) {
-        humanLabel = 'Bình thường (Không phát hiện bất thường rõ rệt)';
-        recommendation = 'Không thấy bất thường rõ rệt trên ảnh. Nếu có triệu chứng lâm sàng, hãy khám bác sĩ.';
-      } else {
-        humanLabel = label;
-        recommendation = 'Kết quả cần được chuyên gia xem xét.';
-      }
-      
+      final humanResults = _generateHumanReadableResult(label);
       final disclaimer = 'Mô tả trên chỉ là kết quả model hỗ trợ chẩn đoán, không thay thế ý kiến bác sĩ.';
       
       return {
         'probs': probs,
         'label': label,
-        'human_label': humanLabel,
+        'human_label': humanResults['human_label']!,
         'best_confidence': best,
-        'recommendation': recommendation,
+        'recommendation': humanResults['recommendation']!,
         'disclaimer': disclaimer,
         'model_type': 'two_stage',
         'embeddings': embeddings[0], // Include embeddings for reference
@@ -294,29 +304,15 @@ class TFLiteService {
         if (probs[i] > best) { best = probs[i]; argmax = i; }
       }
       final label = (argmax < _labels.length) ? _labels[argmax] : 'unknown';
-      // human friendly mapping based on known class names
-      String humanLabel;
-      String recommendation;
-      if (label.toLowerCase().contains('malign')) {
-        humanLabel = 'Có dấu hiệu nghi ngờ ác tính (Malignant)';
-        recommendation = 'Kết quả cho thấy khả năng ác tính. Khuyến nghị: khám chuyên khoa và xét nghiệm bổ sung.';
-      } else if (label.toLowerCase().contains('benign')) {
-        humanLabel = 'Khối có khả năng là lành tính (Benign)';
-        recommendation = 'Kết quả cho thấy khả năng lành tính. Nếu không có triệu chứng, theo dõi định kỳ; nếu băn khoăn, hỏi ý kiến bác sĩ.';
-      } else if (label.toLowerCase().contains('normal')) {
-        humanLabel = 'Bình thường (Không phát hiện bất thường rõ rệt)';
-        recommendation = 'Không thấy bất thường rõ rệt trên ảnh. Nếu có triệu chứng lâm sàng, hãy khám bác sĩ.';
-      } else {
-        humanLabel = label;
-        recommendation = 'Kết quả cần được chuyên gia xem xét.';
-      }
+      // Generate human-friendly results using shared helper
+      final humanResults = _generateHumanReadableResult(label);
       final disclaimer = 'Mô tả trên chỉ là kết quả model hỗ trợ chẩn đoán, không thay thế ý kiến bác sĩ.';
       return {
         'probs': probs,
         'label': label,
-        'human_label': humanLabel,
+        'human_label': humanResults['human_label']!,
         'best_confidence': best,
-        'recommendation': recommendation,
+        'recommendation': humanResults['recommendation']!,
         'disclaimer': disclaimer,
         'model_type': 'legacy_multiclass',
       };
