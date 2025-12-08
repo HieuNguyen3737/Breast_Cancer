@@ -1,6 +1,7 @@
-// lib/tflite/inference_service.dart
+// dart
+// lib/services/inference_service.dart
 // Load MobileNet embedding TFLite + MLP TFLite and run inference.
-// Dependencies: tflite_flutter, image
+// Fixed to use named parameters for copyResize/copyCrop and explicit img.* color helpers.
 //
 // Usage example:
 // final svc = InferenceService();
@@ -37,7 +38,6 @@ class InferenceService {
     if (_loaded) return;
 
     final options = InterpreterOptions()..threads = numThreads;
-    // TODO: add delegate support (GPU/NNAPI) if desired via options.addDelegate(...)
 
     _mbInterpreter = await Interpreter.fromAsset(mbAsset, options: options);
     _mlpInterpreter = await Interpreter.fromAsset(mlpAsset, options: options);
@@ -50,7 +50,6 @@ class InferenceService {
     final lblJson = json.decode(lblStr) as List<dynamic>;
     _labels = lblJson.map((e) => e.toString()).toList();
 
-    // Basic sanity checks
     if (_mask.any((i) => i < 0 || i >= embDim)) {
       throw Exception('mask_indices.json contains index out of range [0,${embDim-1}]');
     }
@@ -81,10 +80,14 @@ class InferenceService {
     final scale = (inputW / srcW) > (inputH / srcH) ? (inputW / srcW) : (inputH / srcH);
     final scaledW = (srcW * scale).round();
     final scaledH = (srcH * scale).round();
+
+    // use named parameters (newer image package requires named args)
     final resized = img.copyResize(image, width: scaledW, height: scaledH);
+
     final x = ((resized.width - inputW) / 2).round();
     final y = ((resized.height - inputH) / 2).round();
-    final cropped = img.copyCrop(resized, x, y, inputW, inputH);
+    // copyCrop uses named parameters
+    final cropped = img.copyCrop(resized, x: x, y: y, width: inputW, height: inputH);
 
     // ImageNet mean/std
     const mean = [0.485, 0.456, 0.406];
@@ -95,9 +98,11 @@ class InferenceService {
     for (int j = 0; j < inputH; j++) {
       for (int i = 0; i < inputW; i++) {
         final p = cropped.getPixel(i, j);
-        final r = (img.getRed(p) / 255.0 - mean[0]) / std[0];
-        final g = (img.getGreen(p) / 255.0 - mean[1]) / std[1];
-        final b = (img.getBlue(p) / 255.0 - mean[2]) / std[2];
+        // extract channels with bit ops (pixel is 0xAARRGGBB)
+        final int pv = p as int;
+        final double r = (((pv >> 16) & 0xFF) / 255.0 - mean[0]) / std[0];
+        final double g = (((pv >> 8) & 0xFF) / 255.0 - mean[1]) / std[1];
+        final double b = (((pv) & 0xFF) / 255.0 - mean[2]) / std[2];
         // NHWC order
         input[idx++] = r;
         input[idx++] = g;
