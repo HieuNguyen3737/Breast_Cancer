@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../services/mock_storage.dart';
 import '../services/inference_service.dart';
+import 'package:flutter/services.dart' as flutter_services;
 
 class PredictionResultScreen extends StatefulWidget {
   final File imageFile;
@@ -19,8 +20,9 @@ class PredictionResultScreen extends StatefulWidget {
 class _PredictionResultScreenState extends State<PredictionResultScreen> {
   final _nameCtl = TextEditingController();
   bool _saving = false;
-  Map<String, Map<String, dynamic>>? _diagnostics;
-  bool _isRunningDiagnostics = false;
+  final InferenceService _inferenceSvc = InferenceService();
+  bool _diagRunning = false;
+  Map<String, dynamic>? _diagnostics;
 
   @override
   void initState() {
@@ -203,59 +205,66 @@ class _PredictionResultScreenState extends State<PredictionResultScreen> {
               icon: _saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save),
               label: Text(_saving ? 'Đang lưu...' : 'Lưu kết quả'),
             ),
-            const SizedBox(height: 12),
-            const Divider(),
-            const SizedBox(height: 12),
-            Text('Diagnostics:', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _isRunningDiagnostics ? null : _runDiagnostics,
-                    icon: _isRunningDiagnostics 
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.bug_report),
-                    label: Text(_isRunningDiagnostics ? 'Running...' : 'Run Diagnostics'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (_diagnostics != null)
-                  ElevatedButton.icon(
-                    onPressed: _copyDiagnostics,
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Copy'),
-                  ),
-              ],
-            ),
-            if (_diagnostics != null) ...[
-              const SizedBox(height: 12),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Diagnostics Results:', 
-                        style: Theme.of(context).textTheme.titleSmall),
-                      const SizedBox(height: 8),
-                      for (final entry in _diagnostics!.entries) ...[
-                        Text('${entry.key}:', 
-                          style: const TextStyle(fontWeight: FontWeight.bold)),
-                        if (entry.value.containsKey('error'))
-                          Text('  ERROR: ${entry.value['error']}', 
-                            style: const TextStyle(color: Colors.red))
-                        else ...[
-                          Text('  Label: ${entry.value['label']}'),
-                          Text('  Confidence: ${(entry.value['best_confidence'] * 100).toStringAsFixed(1)}%'),
-                          Text('  Probs: ${entry.value['probs']}'),
-                        ],
-                        const SizedBox(height: 8),
-                      ],
-                    ],
-                  ),
-                ),
+            Row(children: [
+              ElevatedButton.icon(
+                onPressed: _diagRunning ? null : () async {
+                  setState(() { _diagRunning = true; _diagnostics = null; });
+                  try {
+                    await _inferenceSvc.loadModels();
+                    final diag = await _inferenceSvc.predictWithPreprocessingModes(widget.imageFile);
+                    setState(() { _diagnostics = diag; });
+                  } catch (e) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Diagnostics error: $e')));
+                  } finally {
+                    setState(() { _diagRunning = false; });
+                  }
+                },
+                icon: _diagRunning ? const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)) : const Icon(Icons.biotech),
+                label: Text(_diagRunning ? 'Đang chạy...' : 'Run diagnostics'),
               ),
+              const SizedBox(width: 12),
+              ElevatedButton.icon(
+                onPressed: (_diagnostics == null) ? null : () {
+                  // build text
+                  final sb = StringBuffer();
+                  sb.writeln('Diagnostics for image:');
+                  (_diagnostics ?? {}).forEach((mode, value) {
+                    sb.writeln('\nMode: $mode');
+                    if (value is Map<String, dynamic> && value.containsKey('error')) {
+                      sb.writeln('  ERROR: ${value['error']}');
+                    } else if (value is Map<String, dynamic>) {
+                      sb.writeln('  label: ${value['label']}');
+                      sb.writeln('  best_confidence: ${((value['best_confidence'] as double) * 100).toStringAsFixed(2)}%');
+                      sb.writeln('  probs: ${(value['probs'] as List).map((p) => (p*100).toStringAsFixed(2)).join(', ')}');
+                      sb.writeln('  probs_raw: ${(value['probs_raw'] as List).map((p) => p.toString()).join(', ')}');
+                    } else {
+                      sb.writeln('  unexpected value: $value');
+                    }
+                  });
+                  flutter_services.Clipboard.setData(flutter_services.ClipboardData(text: sb.toString()));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Diagnostics copied to clipboard')));
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy diagnostics'),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            if (_diagnostics != null) ...[
+              const Text('Diagnostics results:', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              ...(_diagnostics as Map<String,dynamic>).entries.map((e) {
+                final v = e.value as Map<String,dynamic>;
+                if (v.containsKey('error')) return Text('${e.key}: ERROR ${v['error']}');
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6.0),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${e.key}: label=${v['label']} best=${((v['best_confidence'] as double)*100).toStringAsFixed(1)}%'),
+                    Text('probs: ${(v['probs'] as List).map((p)=> (p*100).toStringAsFixed(1)).join(' | ')}'),
+                  ]),
+                );
+              }).toList(),
+              const SizedBox(height: 12),
             ],
           ],
         ),
