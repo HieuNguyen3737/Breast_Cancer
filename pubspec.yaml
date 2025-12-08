@@ -66,10 +66,11 @@ flutter:
 
   # To add assets to your application, add an assets section, like this,
   assets:
-    - assets/models/mobilenetv3_128.tflite
-    - assets/models/mlp_selected.tflite
-    - assets/models/mask_indices.json
-    - assets/models/labels.json
+    - assets/model/mobilenetv3_128.tflite
+    - assets/model/mlp_selected.tflite
+    - assets/model/mask_indices.json
+    - assets/model/labels.json
+    - assets/deploy_meta.json
     # Nếu có file labels: - assets/model/labels.txt
 
   # An image asset can refer to one or more resolution-specific "variants", see
@@ -99,4 +100,3 @@ flutter:
   # see https://flutter.dev/to/font-from-package
 
 # Force newer permission_handler Android implementation if pub.lock still pins an older one
-

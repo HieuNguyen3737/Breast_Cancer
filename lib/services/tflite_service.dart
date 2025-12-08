@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:tflite_flutter/tflite_flutter.dart';
@@ -276,26 +277,43 @@ class TFLiteService {
       final mlpInput = [mlpInputVec];
       _mlpModel!.run(mlpInput, mlpOutput);
 
-      final probs = mlpOutput.first.cast<double>();
-      
-      // Find best class
-      int argmax = 0; 
+      final probsRaw = mlpOutput.first.cast<double>();
+      // safe softmax helper
+      List<double> softmax(List<double> xs) {
+        if (xs.isEmpty) return xs;
+        final m = xs.reduce((a, b) => a > b ? a : b);
+        final exps = xs.map((v) => math.exp(v - m)).toList();
+        final s = exps.reduce((a, b) => a + b);
+        return exps.map((e) => e / s).toList();
+      }
+
+      final probs = softmax(probsRaw);
+
+      // Find best class on softmaxed probs
+      int argmax = 0;
       double best = probs[0];
       for (int i = 1; i < probs.length; i++) {
-        if (probs[i] > best) { 
-          best = probs[i]; 
-          argmax = i; 
+        if (probs[i] > best) {
+          best = probs[i];
+          argmax = i;
         }
       }
-      
+
       final label = (argmax < _labels.length) ? _labels[argmax] : 'unknown';
-      
+
       // Generate human-friendly results
       final humanResults = _generateHumanReadableResult(label);
       final disclaimer = 'Mô tả trên chỉ là kết quả model hỗ trợ chẩn đoán, không thay thế ý kiến bác sĩ.';
       
+      try {
+        final sumRaw = probsRaw.fold(0.0, (a, b) => a + b);
+        debugPrint('MLP raw output (two-stage): ${probsRaw.map((v) => v.toStringAsFixed(6)).toList()} (sum=$sumRaw)');
+        debugPrint('MLP softmax probs (two-stage): ${probs.map((v) => (v*100).toStringAsFixed(2)).toList()}% (sum=${probs.fold(0.0,(a,b)=>a+b)})');
+      } catch (_) {}
+
       return {
-        'probs': probs,
+        'probs': probs, // softmaxed
+        'probs_raw': probsRaw,
         'label': label,
         'human_label': humanResults['human_label']!,
         'best_confidence': best,
@@ -349,11 +367,11 @@ class TFLiteService {
       return {'error': 'Inference failed'};
     }
 
-    final probs = out.first.cast<double>();
+    final probsRaw = out.first.cast<double>();
 
     if (_outShape[1] == 1) {
       // Nhị phân
-      final p = probs.first;
+      final p = probsRaw.first;
       final thr = thresholdForBinary ?? _thresholdStar; // or provided value
       final bool isMalignant = p >= thr;
       final label = isMalignant ? 'malignant' : 'non_malignant';
@@ -376,7 +394,16 @@ class TFLiteService {
         'model_type': 'legacy_binary',
       };
     } else {
-      // Đa lớp
+      // Đa lớp: compute softmax on raw outputs
+      List<double> softmax(List<double> xs) {
+        if (xs.isEmpty) return xs;
+        final m = xs.reduce((a, b) => a > b ? a : b);
+        final exps = xs.map((v) => math.exp(v - m)).toList();
+        final s = exps.reduce((a, b) => a + b);
+        return exps.map((e) => e / s).toList();
+      }
+
+      final probs = softmax(probsRaw);
       int argmax = 0; double best = probs[0];
       for (int i = 1; i < probs.length; i++) {
         if (probs[i] > best) { best = probs[i]; argmax = i; }
@@ -387,6 +414,7 @@ class TFLiteService {
       final disclaimer = 'Mô tả trên chỉ là kết quả model hỗ trợ chẩn đoán, không thay thế ý kiến bác sĩ.';
       return {
         'probs': probs,
+        'probs_raw': probsRaw,
         'label': label,
         'human_label': humanResults['human_label']!,
         'best_confidence': best,
